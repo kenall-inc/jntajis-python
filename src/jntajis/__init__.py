@@ -118,3 +118,11 @@ class MJShrinkSchemeCombo(enum.IntFlag):
     Family Register Act (戸籍法) and related MOJ notices
     (法務省戸籍法関連通達・通知.)
     """
+    INCLUDE_VARIANTS = 16
+    """
+    Not a scheme but a flag.  A character without a variation selector
+    normally stands for its canonical MJ glyph alone (the one whose
+    実装したUCS is that character).  With this flag, the shrink mappings of
+    all the MJ glyphs that correspond to the character are taken into
+    account as well.
+    """
