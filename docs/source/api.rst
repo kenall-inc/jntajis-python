@@ -90,6 +90,18 @@ The MJ shrink conversion map (*MJ縮退マップ*) was also developed alongside 
 
         Instructs it to transliterate the given characters according to the Family Register Act (戸籍法) and related MOJ notices (*法務省戸籍法関連通達・通知*.)
 
+    .. py:attribute:: INCLUDE_VARIANTS
+
+        Not a scheme but a flag.  Several MJ glyphs can share a code point, but a character without a variation selector stands for one of them: the glyph whose *実装したUCS* is that character.  By default, only that glyph's shrink mappings are used.  With this flag, the shrink mappings of all the MJ glyphs that correspond to the character are taken into account as well.
+
+        .. code-block:: python
+
+            family = jntajis.MJShrinkSchemeCombo.MOJ_FAMILY_REGISTER_ACT_RELATED_NOTICE
+            jntajis.mj_shrink_candidates("寿", family)  # ["寿"]
+            jntajis.mj_shrink_candidates("寿", family | jntajis.MJShrinkSchemeCombo.INCLUDE_VARIANTS)  # ["壽", "寿"]
+
+        Data that went through a plain code point, such as names in a database, may have lost which glyph was meant.  To match it against 戸籍 data, you probably want this flag.
+
 .. py:function:: mj_shrink_candidates(in_, combo, limit=100)
 
     :param str in_: The string to transliterate.

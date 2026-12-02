@@ -41,6 +41,7 @@ cdef extern from "./_jntajis.h":
         uint8_t s
     ctypedef struct MJMapping:
         uint32_t mj
+        uint32_t iu
         UIVSPair[4] v
     ctypedef struct MJShrinkMappingUnicodeSet:
         uint32_t[2] _0
@@ -992,6 +993,15 @@ cdef MJShrinkCandidates_init(MJShrinkCandidates* cands, unicode in_, int combo):
                             cmme += 1
                             if cmme >= cmm + sizeof(cmm) / sizeof(cmm[0]):
                                 raise MemoryError()
+                if combo & 16 == 0:
+                    # narrow down to the canonical glyph, if any
+                    cmmp = cmm
+                    while cmmp < cmme:
+                        if cmmp[0].iu == u:
+                            cmm[0] = cmmp[0]
+                            cmme = cmm + 1
+                            break
+                        cmmp += 1
 
         cmmp = cmm
         while cmmp < cmme:
@@ -1005,7 +1015,7 @@ cdef MJShrinkCandidates_init(MJShrinkCandidates* cands, unicode in_, int combo):
                         if uu == <uint32_t>-1:
                             break
                         if uu == u and iv < 0:
-                            break
+                            continue
                         for k in range(l):
                             if c[k].u == uu and not c[k].sv:
                                 break
@@ -1021,7 +1031,7 @@ cdef MJShrinkCandidates_init(MJShrinkCandidates* cands, unicode in_, int combo):
                         if uu == <uint32_t>-1:
                             break
                         if uu == u and iv < 0:
-                            break
+                            continue
                         for k in range(l):
                             if c[k].u == uu and not c[k].sv:
                                 break
@@ -1037,7 +1047,7 @@ cdef MJShrinkCandidates_init(MJShrinkCandidates* cands, unicode in_, int combo):
                         if uu == <uint32_t>-1:
                             break
                         if uu == u and iv < 0:
-                            break
+                            continue
                         for k in range(l):
                             if c[k].u == uu and not c[k].sv:
                                 break
@@ -1053,7 +1063,7 @@ cdef MJShrinkCandidates_init(MJShrinkCandidates* cands, unicode in_, int combo):
                         if uu == <uint32_t>-1:
                             break
                         if uu == u and iv < 0:
-                            break
+                            continue
                         for k in range(l):
                             if c[k].u == uu and not c[k].sv:
                                 break

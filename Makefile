@@ -1,14 +1,10 @@
 PYTHON = python
 
-src/jntajis/_jntajis.h: src/jntajis/gen.py jissyukutaimap1_0_0.xlsx mji.00601.xlsx MJShrinkMap.1.2.0.json
-	$(PYTHON) -m jntajis.gen -- src/jntajis/_jntajis.h jissyukutaimap1_0_0.xlsx mji.00601.xlsx MJShrinkMap.1.2.0.json
+src/jntajis/_jntajis.h: src/jntajis/gen.py jissyukutaimap1_0_0.xlsx mji.00602.xlsx MJShrinkMap.1.2.0.json
+	$(PYTHON) -m jntajis.gen -- src/jntajis/_jntajis.h jissyukutaimap1_0_0.xlsx mji.00602.xlsx MJShrinkMap.1.2.0.json
 
-mji.00601.xlsx: mji.00601-xlsx.zip
-	unzip -o $< $@
-	touch $@
-
-mji.00601-xlsx.zip:
-	curl -L -o $@ https://moji.or.jp/wp-content/mojikiban/oscdl/mji.00601-xlsx.zip
+mji.00602.xlsx:
+	curl -L -o $@ https://moji.or.jp/wp-content/uploads/2024/01/mji.00602.xlsx
 
 MJShrinkMap.1.2.0.json: MJShrinkMapVer.1.2.0.zip
 	unzip -o $< $@

@@ -21,12 +21,12 @@ Three source data files are read:
    - Extracts secondary Unicode mappings from memo fields via regex
 
 2. **`read_mj_excel_file()`** parses the MJ character table Excel:
-   - Extracts MJ code, corresponding UCS, implemented UCS, IVS pairs (Moji_Joho collection + SVS)
+   - Extracts MJ code, corresponding UCS, implemented UCS (kept as `MJMapping.iu`), IVS pairs (Moji_Joho collection + SVS)
    - Builds `UIVSPair` tuples (Unicode codepoint + variation selector number)
    - Tracks max variant count across all entries
 
 3. **`read_mj_shrink_file()`** parses the MJ shrink map JSON:
-   - Reads target Unicode codepoints for each of the 4 shrink schemes
+   - Reads target Unicode codepoints for each of the 4 shrink schemes, sorted by code point so that the output is reproducible
    - Groups by source MJ code
 
 ### Data Structure Construction
@@ -126,8 +126,8 @@ This is the most complex function. It:
 2. For each input character (possibly with trailing IVS):
    a. Look up `urange_to_mj_mappings` to find candidate `MJMapping` entries
    b. If IVS present: filter to exact IVS match
-   c. If no IVS: collect all non-IVS variants
-   d. For each matching MJ code, look up `mj_shrink_mappings` and collect target Unicode codepoints per selected scheme (combo bitmask)
+   c. If no IVS: collect all non-IVS variants, then narrow them down to the canonical one (the `MJMapping` whose `iu`, i.e. 実装したUCS, equals the character) unless `INCLUDE_VARIANTS` (16) is set in combo
+   d. For each matching MJ code, look up `mj_shrink_mappings` and collect target Unicode codepoints per selected scheme (combo bitmask), skipping the input character itself (but not the targets following it; the result must not depend on the order of the targets)
    e. Also include the original Unicode variants from the MJ mapping itself
    f. If no candidates: keep the original character
 3. Enumerate the cartesian product of per-character candidates (up to `limit`) using carry-based iteration
@@ -188,7 +188,7 @@ Layered handler hierarchy for each XML document:
 
 - **`ConversionMode`** (`IntEnum`): SISO=0, MEN1=1, JISX0208=2, JISX0208_TRANSLIT=3
 - **`MJShrinkScheme`** (`IntEnum`): Four MJ shrink scheme identifiers (0-3)
-- **`MJShrinkSchemeCombo`** (`IntFlag`): Bitmask flags (1, 2, 4, 8) for combining MJ shrink schemes
+- **`MJShrinkSchemeCombo`** (`IntFlag`): Bitmask flags (1, 2, 4, 8) for combining MJ shrink schemes, plus `INCLUDE_VARIANTS` (16)
 
 The Cython extension symbols are imported with a `try/except ImportError` guard so the package can be imported even when the native extension is not built (e.g. for documentation generation).
 
@@ -206,9 +206,9 @@ The Cython extension symbols are imported with a `try/except ImportError` guard 
 Defines the data pipeline with proper dependency tracking:
 
 ```
-_jntajis.h <-- gen.py + jissyukutaimap1_0_0.xlsx + mji.00601.xlsx + MJShrinkMap.1.2.0.json
+_jntajis.h <-- gen.py + jissyukutaimap1_0_0.xlsx + mji.00602.xlsx + MJShrinkMap.1.2.0.json
 jissyukutaimap1_0_0.xlsx <-- syukutaimap1_0_0.zip (curl from NTA)
-mji.00601.xlsx <-- mji.00601-xlsx.zip (curl from CITPC)
+mji.00602.xlsx <-- curl from moji.or.jp
 MJShrinkMap.1.2.0.json <-- MJShrinkMapVer.1.2.0.zip (curl from CITPC)
 ```
 

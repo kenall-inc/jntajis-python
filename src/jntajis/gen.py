@@ -169,6 +169,7 @@ typedef struct UIVSPair {
 
 typedef struct MJMapping {
     uint32_t mj:24;
+    uint32_t iu;
     UIVSPair v[{{ max_variants + 1 }}];
 } MJMapping;
 
@@ -194,12 +195,12 @@ static const MJMappingSet chunked_mj_mappings_{{ "%06x"|format(cm.start) }}_{{ "
     {{ "{" -}}
         {{- ms|length -}}, {{ "{" -}}
             {%- for m in ms -%}
-            {{ "{" }}{{ m.mj }}, {{"{"}}
+            {{ "{" }}{{ m.mj }}, {{ m.iu }}, {{"{"}}
                 {%- for v in m.v -%}
                     {{- "{" }}{{ v.u }}, 1, {{ "1" if v.s >= 0 else "0" }}, {{ v.s if v.s >= 0 else 0 }}{{ "}" }}{% if not loop.last %},{% endif %}
                 {%- endfor -%}{{ ", {0, 0, 0, 0}}}" }}{% if not loop.last %},{% endif %}
             {%- else -%}
-            {-1, {{ "{{0, 0, 0, 0}}}" -}}
+            {-1, 0, {{ "{{0, 0, 0, 0}}}" -}}
             {%- endfor -%}
         {{- "}" -}}
     {{- "}" -}}{% if not loop.last %},{% endif -%}
@@ -489,6 +490,8 @@ class UIVSPair(typing.NamedTuple):
 
 class MJMapping(typing.NamedTuple):
     mj: int
+    # 実装したUCS; 0 if none
+    iu: int
     v: typing.Tuple[UIVSPair, ...]
 
 
@@ -542,6 +545,7 @@ def read_mj_excel_file(f: str) -> typing.Tuple[typing.Sequence[MJMapping], int]:
         uivps: typing.Set[UIVSPair] = set()
         u = parse_uni_repr(none_as_empty(row[3]))
         uivps.add(UIVSPair(u, -1))
+        iu = 0
         if row[4]:
             iu = parse_uni_repr(none_as_empty(row[4]))
             uivps.add(UIVSPair(iu, -1))
@@ -567,6 +571,7 @@ def read_mj_excel_file(f: str) -> typing.Tuple[typing.Sequence[MJMapping], int]:
         mappings.append(
             MJMapping(
                 mj=mj,
+                iu=iu,
                 v=tuple(sorted(uivps, key=lambda uivp: (uivp.u, uivp.s))),
             ),
         )
@@ -616,7 +621,9 @@ def read_mj_shrink_file(src: str) -> typing.Sequence[MJShrinkMapping]:
         us = typing.cast(
             MJShrinkMappingUnicodeSet,
             tuple(
-                tuple(set(parse_uni_repr(x["UCS"]) for x in entry[k]) if k in entry else ())
+                tuple(
+                    sorted(set(parse_uni_repr(x["UCS"]) for x in entry[k])) if k in entry else ()
+                )
                 for k in scheme_names
             ),
         )
