@@ -3,7 +3,7 @@ requires = [
     "hatchling",
     "hatch-cython>=0.5.0",
     "hatch-vcs",
-    "Cython>=3.0.0",
+    "Cython>=3.1.0",
 ]
 build-backend = "hatchling.build"
 
@@ -23,6 +23,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
     "Topic :: Text Processing :: Filters",
 ]
 dynamic = ["version"]
@@ -57,7 +59,7 @@ dependencies = ["hatch-cython>=0.5.0"]
 src = "jntajis"
 includes = ["pythoncapi-compat", "src/jntajis"]
 compile_py = false
-directives = { language_level = 3, cdivision = true, boundscheck = false, wraparound = false, embedsignature = true }
+directives = { language_level = 3, cdivision = true, boundscheck = false, wraparound = false, embedsignature = true, freethreading_compatible = true }
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -87,20 +89,20 @@ fix = ["ruff format {args:src}", "ruff check --fix {args:src}"]
 check = ["ruff format --check {args:src}", "ruff check {args:src}", "mypy -p jntajis"]
 
 [tool.hatch.envs.wheels]
-dependencies = ["cibuildwheel>=2"]
+dependencies = ["cibuildwheel>=3.1"]
 detached = true
 
 [tool.hatch.envs.wheels.scripts]
 build = ["cibuildwheel --output-dir {args:dist}"]
 
 [[tool.hatch.envs.hatch-test.matrix]]
-python = ["3.13", "3.12", "3.11", "3.10"]
+python = ["3.14", "3.13", "3.12", "3.11", "3.10"]
 
 [tool.mypy]
 files = "src/"
 
 [tool.cibuildwheel]
-build = ["cp310-*", "cp311-*",  "cp312-*", "cp313-*"]
+build = ["cp310-*", "cp311-*",  "cp312-*", "cp313-*", "cp314-*", "cp314t-*"]
 # skip = "pp*"
 
 [tool.cibuildwheel.linux]

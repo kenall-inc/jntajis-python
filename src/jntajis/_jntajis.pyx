@@ -1,4 +1,5 @@
-# cython: language_level=3, cdivision=True, boundscheck=False, wraparound=False, embedsignature=True
+# cython: language_level=3, cdivision=True, boundscheck=False, wraparound=False, embedsignature=True, freethreading_compatible=True
+cimport cython
 from libc.stdio cimport snprintf
 from libc.stdlib cimport malloc, calloc, free
 from libc.string cimport memcpy
@@ -59,30 +60,27 @@ cdef extern from "./_jntajis.h":
 
 
 cdef extern from "Python.h":
-    uint32_t Py_MAX(uint32_t, uint32_t)
-
-    ctypedef struct _PyUnicodeWriter:
-        Py_ssize_t min_length
-        int overallocate
     ctypedef int Py_UCS4
     cdef enum PyUnicode_Kind:
         PyUnicode_1BYTE_KIND
         PyUnicode_2BYTE_KIND
         PyUnicode_4BYTE_KIND
-    void _PyUnicodeWriter_Init(_PyUnicodeWriter*) nogil
-    void _PyUnicodeWriter_Dealloc(_PyUnicodeWriter*) nogil
-    void _PyUnicodeWriter_WriteChar(_PyUnicodeWriter*, Py_UCS4) nogil
-    void _PyUnicodeWriter_WriteStr(_PyUnicodeWriter*, unicode)
-    object _PyUnicodeWriter_Finish(_PyUnicodeWriter*) nogil
-    int _PyUnicodeWriter_Prepare(_PyUnicodeWriter*, Py_ssize_t, Py_ssize_t) nogil
-    int  _PyUnicodeWriter_PrepareKind(_PyUnicodeWriter*, int) nogil
-
     PyUnicode_Kind PyUnicode_KIND(object)
     void* PyUnicode_DATA(object) 
     Py_ssize_t PyUnicode_GET_LENGTH(object)
     Py_UCS4 PyUnicode_READ(int, void*, Py_ssize_t)
 
 cdef extern from "pythoncapi_compat.h":
+    # PyUnicodeWriter_Finish() and PyUnicodeWriter_Discard() free the writer;
+    # it must not be touched afterwards.
+    ctypedef struct PyUnicodeWriter:
+        pass
+    PyUnicodeWriter* PyUnicodeWriter_Create(Py_ssize_t) except NULL
+    void PyUnicodeWriter_Discard(PyUnicodeWriter*)
+    int PyUnicodeWriter_WriteChar(PyUnicodeWriter*, Py_UCS4) except -1
+    int PyUnicodeWriter_WriteStr(PyUnicodeWriter*, object) except -1
+    object PyUnicodeWriter_Finish(PyUnicodeWriter*)
+
     ctypedef struct PyBytesWriter:
         pass
     PyBytesWriter* PyBytesWriter_Create(Py_ssize_t) nogil
@@ -409,7 +407,9 @@ cdef jis_put_func jis_put_func_for_conversion_mode(int conv_mode):
 
 
 cdef void JNTAJISIncrementalEncoder_fini(JNTAJISIncrementalEncoder* e):
-    Py_DECREF(<object>e.encoding)
+    if e.encoding:
+        Py_DECREF(<object>e.encoding)
+        e.encoding = NULL
 
 
 cdef object JNTAJISIncrementalEncoder_init(JNTAJISIncrementalEncoder* e, unicode encoding, int conv_mode):
@@ -435,24 +435,33 @@ cdef class IncrementalEncoder:
     """
     cdef JNTAJISIncrementalEncoder _impl
 
+    # _impl is mutated in place (e.g. the lookahead buffer), so every access
+    # is serialized per instance; this is required on free-threaded builds.
+
     def encode(self, in_, final):
-        return JNTAJISIncrementalEncoder_encode(&self._impl, in_, final)
+        with cython.critical_section(self):
+            return JNTAJISIncrementalEncoder_encode(&self._impl, in_, final)
 
     def reset(self):
-        JNTAJISIncrementalEncoder_reset(&self._impl)
+        with cython.critical_section(self):
+            JNTAJISIncrementalEncoder_reset(&self._impl)
 
     def getstate(self):
-        return self._impl.state * 2 + self._impl.shift_state
+        with cython.critical_section(self):
+            return self._impl.state * 2 + self._impl.shift_state
 
     def setstate(self, state):
-        self._impl.shift_state = state % 2
-        self._impl.state = state // 2
+        with cython.critical_section(self):
+            self._impl.shift_state = state % 2
+            self._impl.state = state // 2
 
-    def __del__(self):
+    def __dealloc__(self):
         JNTAJISIncrementalEncoder_fini(&self._impl)
 
     def __init__(self, unicode encoding, int conv_mode):
-        JNTAJISIncrementalEncoder_init(&self._impl, encoding, conv_mode)
+        with cython.critical_section(self):
+            JNTAJISIncrementalEncoder_fini(&self._impl)
+            JNTAJISIncrementalEncoder_init(&self._impl, encoding, conv_mode)
 
 
 def jnta_encode(unicode encoding, unicode in_, int conv_mode):
@@ -470,7 +479,8 @@ def jnta_encode(unicode encoding, unicode in_, int conv_mode):
 
 ctypedef struct JNTAJISDecoder:
     PyObject* encoding
-    int siso
+    PyObject* replacement  # NULL to raise on reserved codes
+    int conv_mode
     int shift_offset
     int upper
 
@@ -478,16 +488,15 @@ ctypedef struct JNTAJISDecoder:
 cdef object JNTAJISDecoder_createUnicodeDecodeError(
     JNTAJISDecoder *d,
     object underlying,
-    Py_ssize_t in_size,
-    Py_ssize_t pos,
+    Py_ssize_t start,
+    Py_ssize_t end,
     char *reason
 ):
     return UnicodeDecodeError(
         <object>d.encoding,
         underlying,
-        in_size,
-        pos,
-        pos + 1,
+        start,
+        end,
         (<bytes>reason).decode("ascii"),
     )
 
@@ -504,13 +513,11 @@ cdef object JNTAJISDecoder_decode(
     cdef unsigned int c0, c1
     cdef uint16_t jis
     cdef const ShrinkingTransliterationMapping* m
-    cdef _PyUnicodeWriter writer
+    cdef PyUnicodeWriter* writer
     cdef char[256] reason
+    cdef size_t i
 
-    _PyUnicodeWriter_Init(&writer)
-    writer.min_length = in_sz // 2
-    writer.overallocate = 1
-
+    writer = PyUnicodeWriter_Create(in_sz // 2)
     try:
         while p < e:
             if d.upper > 0:
@@ -529,32 +536,60 @@ cdef object JNTAJISDecoder_decode(
                 if c1 >= 0x21 and c1 <= 0x7e:
                     jis = d.shift_offset + (c0 - 0x21)  *94 + (c1 - 0x21)
                     m = &tx_mappings[jis]
-                    if m.class_ == JISCharacterClass_RESERVED:
+                    if m.class_ == JISCharacterClass_RESERVED and d.replacement:
+                        PyUnicodeWriter_WriteStr(writer, <object>d.replacement)
+                    elif m.class_ == JISCharacterClass_RESERVED:
                         snprintf(
                             reason, sizeof(reason),
                             "JIS character %d-%d-%d does not have a corresponding unicode codepoint",
                             <int>(d.shift_offset // 94 // 94 + 1),
-                            c0 + 1,
-                            c1 + 1,
+                            c0 - 0x20,
+                            c1 - 0x20,
                         )
                         raise JNTAJISDecoder_createUnicodeDecodeError(
                             d,
                             underlying,
-                            in_sz,
                             p - in_ - 2,
+                            p - in_,
                             reason,
                         )
+                    elif (
+                        d.conv_mode == ConversionMode_JISX0208
+                        and m.class_ != JISCharacterClass_KANJI_LEVEL_1
+                        and m.class_ != JISCharacterClass_KANJI_LEVEL_2
+                        and m.class_ != JISCharacterClass_JISX0208_NON_KANJI
+                    ):
+                        snprintf(
+                            reason, sizeof(reason),
+                            "JIS character %d-%d-%d is not part of JIS X 0208",
+                            <int>(d.shift_offset // 94 // 94 + 1),
+                            c0 - 0x20,
+                            c1 - 0x20,
+                        )
+                        raise JNTAJISDecoder_createUnicodeDecodeError(
+                            d,
+                            underlying,
+                            p - in_ - 2,
+                            p - in_,
+                            reason,
+                        )
+                    elif (
+                        d.conv_mode == ConversionMode_JISX0208_TRANSLIT
+                        and (
+                            m.class_ == JISCharacterClass_JISX0213_NON_KANJI
+                            or m.class_ == JISCharacterClass_KANJI_LEVEL_3
+                            or m.class_ == JISCharacterClass_KANJI_LEVEL_4
+                        )
+                        and m.tx_len > 0
+                    ):
+                        for i in range(m.tx_len):
+                            PyUnicodeWriter_WriteChar(writer, <Py_UCS4>m.tx_us[i])
                     else:
-                        if m.us[1] == <uint32_t>-1:
-                            if _PyUnicodeWriter_Prepare(&writer, 1, <Py_UCS4>m.us[0]):
-                                raise MemoryError()
-                            _PyUnicodeWriter_WriteChar(&writer, <Py_UCS4>m.us[0])
-                        else:
-                            if _PyUnicodeWriter_Prepare(&writer, 2, <Py_UCS4>Py_MAX(m.us[0], m.us[1])):
-                                raise MemoryError()
-                            _PyUnicodeWriter_WriteChar(&writer, <Py_UCS4>m.us[0])
-                            _PyUnicodeWriter_WriteChar(&writer, <Py_UCS4>m.us[1])
+                        PyUnicodeWriter_WriteChar(writer, <Py_UCS4>m.us[0])
+                        if m.us[1] != <uint32_t>-1:
+                            PyUnicodeWriter_WriteChar(writer, <Py_UCS4>m.us[1])
                 else:
+                    # Only the first byte is malformed; c1 may start a valid sequence.
                     snprintf(
                         reason, sizeof(reason),
                         "unexpected byte \\x%02x after \\x%02x",
@@ -563,15 +598,15 @@ cdef object JNTAJISDecoder_decode(
                     raise JNTAJISDecoder_createUnicodeDecodeError(
                         d,
                         underlying,
-                        in_sz,
                         p - in_ - 2,
+                        p - in_ - 1,
                         reason,
                     )
             else:
-                siso = d.siso
-                if c0 == 0x0e and siso:
+                # Plane selection bytes are only valid in ConversionMode.SISO.
+                if c0 == 0x0e and d.conv_mode == ConversionMode_SISO:
                     d.shift_offset = 0
-                elif c0 == 0x0f and siso:
+                elif c0 == 0x0f and d.conv_mode == ConversionMode_SISO:
                     d.shift_offset = 94 * 94
                 else:
                     snprintf(
@@ -582,42 +617,61 @@ cdef object JNTAJISDecoder_decode(
                     raise JNTAJISDecoder_createUnicodeDecodeError(
                         d,
                         underlying,
-                        in_sz,
-                        p - in_ - 2,
+                        p - in_ - 1,
+                        p - in_,
                         reason,
                     )
-        return _PyUnicodeWriter_Finish(&writer)
     except:
-        _PyUnicodeWriter_Dealloc(&writer)
+        PyUnicodeWriter_Discard(writer)
         raise
+    return PyUnicodeWriter_Finish(writer)
 
 
 cdef void JNTAJISDecoder_fini(JNTAJISDecoder *d):
     Py_DECREF(<object>d.encoding)
+    if d.replacement:
+        Py_DECREF(<object>d.replacement)
 
 
-cdef object JNTAJISDecoder_init(JNTAJISDecoder *d, unicode encoding):
+cdef object JNTAJISDecoder_init(
+    JNTAJISDecoder *d,
+    unicode encoding,
+    int conv_mode,
+    unicode replacement,
+):
     if len(encoding) == 0:
         raise ValueError("encoding cannot be empty")
+    if jis_put_func_for_conversion_mode(conv_mode) == NULL:
+        raise ValueError(f"unknown conversion mode: {conv_mode}")
     Py_INCREF(encoding)
     d.encoding = <PyObject*>encoding
-    d.siso = 0
+    if replacement is None:
+        d.replacement = NULL
+    else:
+        Py_INCREF(replacement)
+        d.replacement = <PyObject*>replacement
+    d.conv_mode = conv_mode
     d.shift_offset = 0
     d.upper = 0
 
 
-def jnta_decode(unicode encoding, bytes in_):
+def jnta_decode(
+    unicode encoding,
+    bytes in_,
+    int conv_mode=ConversionMode_SISO,
+    unicode replacement=None,
+):
     """
     Decode a given JIS character sequence into a Unicode string.
     """
 
     cdef JNTAJISDecoder d
-    JNTAJISDecoder_init(&d, encoding)
+    JNTAJISDecoder_init(&d, encoding, conv_mode, replacement)
     try:
         retval = JNTAJISDecoder_decode(&d, in_, <char *>in_, len(in_))
         if d.upper > 0:
             raise JNTAJISDecoder_createUnicodeDecodeError(
-                &d, in_, len(in_), len(in_) - 1,
+                &d, in_, len(in_) - 1, len(in_),
                 "incomplete multibyte character",
             )
         return retval
@@ -630,7 +684,7 @@ class TransliterationError(Exception):
 
 
 ctypedef struct JNTAJISShrinkingTransliteratorContext:
-    _PyUnicodeWriter writer 
+    PyUnicodeWriter* writer
     PyObject *replacement
     bint passthrough
     PyObject *in_
@@ -649,13 +703,11 @@ cdef object JNTAJISShrinkingTransliteratorContext_put_replacement(
     Py_UCS4 u,
 ):
     if t.passthrough:
-        if _PyUnicodeWriter_Prepare(&t.writer, 1, u):
-            raise MemoryError()
-        _PyUnicodeWriter_WriteChar(&t.writer, u)
+        PyUnicodeWriter_WriteChar(t.writer, u)
     else:
         if len(<object>t.replacement) == 0:
             raise TransliterationError(f"transliteration failed at position {t.pos}")
-        _PyUnicodeWriter_WriteStr(&t.writer, <object>t.replacement)
+        PyUnicodeWriter_WriteStr(t.writer, <object>t.replacement)
 
 
 cdef object JNTAJISIncrementalEncoderContext_put(
@@ -664,7 +716,6 @@ cdef object JNTAJISIncrementalEncoderContext_put(
 ):
     cdef const ShrinkingTransliterationMapping* m = &tx_mappings[jis]
     cdef size_t i
-    cdef Py_UCS4 u = 0
 
     if m.class_ == JISCharacterClass_RESERVED:
         return False
@@ -678,21 +729,11 @@ cdef object JNTAJISIncrementalEncoderContext_put(
             and m.tx_len > 0
         ):
             for i in range(m.tx_len):
-                u = Py_MAX(u, m.tx_us[i])
-            if _PyUnicodeWriter_Prepare(&t.writer, m.tx_len, u):
-                raise MemoryError()
-            for i in range(m.tx_len):
-                _PyUnicodeWriter_WriteChar(&t.writer, <Py_UCS4>m.tx_us[i])
+                PyUnicodeWriter_WriteChar(t.writer, <Py_UCS4>m.tx_us[i])
         else:
-            if m.us[1] == <uint32_t>-1:
-                if _PyUnicodeWriter_Prepare(&t.writer, 1, <Py_UCS4>m.us[0]):
-                    raise MemoryError()
-                _PyUnicodeWriter_WriteChar(&t.writer, <Py_UCS4>m.us[0])
-            else:
-                if _PyUnicodeWriter_Prepare(&t.writer, 2, <Py_UCS4>Py_MAX(m.us[0], m.us[1])):
-                    raise MemoryError()
-                _PyUnicodeWriter_WriteChar(&t.writer, <Py_UCS4>m.us[0])
-                _PyUnicodeWriter_WriteChar(&t.writer, <Py_UCS4>m.us[1])
+            PyUnicodeWriter_WriteChar(t.writer, <Py_UCS4>m.us[0])
+            if m.us[1] != <uint32_t>-1:
+                PyUnicodeWriter_WriteChar(t.writer, <Py_UCS4>m.us[1])
         return True
 
 
@@ -730,14 +771,14 @@ cdef unicode JNTAJISShrinkingTransliteratorContext_get_result(
     JNTAJISShrinkingTransliteratorContext* t,
 ):
     t.finished = 1
-    return _PyUnicodeWriter_Finish(&t.writer)
+    return PyUnicodeWriter_Finish(t.writer)
 
 
 cdef void JNTAJISShrinkingTransliteratorContext_fini(
     JNTAJISShrinkingTransliteratorContext* t,
 ):
     if not t.finished:
-        _PyUnicodeWriter_Dealloc(&t.writer)
+        PyUnicodeWriter_Discard(t.writer)
     Py_DECREF(<object>t.in_)
     Py_DECREF(<object>t.replacement)
 
@@ -748,6 +789,8 @@ cdef JNTAJISShrinkingTransliteratorContext_init(
     unicode replacement,
     bint passthrough,
 ):
+    # Create the writer first so that a failure leaves nothing to release.
+    t.writer = PyUnicodeWriter_Create(len(in_))
     Py_INCREF(in_)
     t.in_ = <PyObject*>in_
     Py_INCREF(replacement)
@@ -755,9 +798,6 @@ cdef JNTAJISShrinkingTransliteratorContext_init(
     t.uk = PyUnicode_KIND(in_)
     t.ud = PyUnicode_DATA(in_)
     t.ul = PyUnicode_GET_LENGTH(in_)
-    _PyUnicodeWriter_Init(&t.writer)
-    t.writer.min_length = len(in_)
-    t.writer.overallocate = 1
     t.state = 0
     t.lal = 0
     t.finished = 0
@@ -838,37 +878,30 @@ cdef Py_UCS4 to_ivs(int n) nogil:
 cdef object MJShrinkCandidates_append_candidates(MJShrinkCandidates* cands, list li, int limit):
     cdef size_t i
     cdef Py_ssize_t l
-    cdef _PyUnicodeWriter w
+    cdef PyUnicodeWriter* w
     cdef UIVSPair* c
-    cdef Py_UCS4 u
 
     while True:
         if limit >= 0:
             limit -= 1
             if limit < 0:
                 break
-        _PyUnicodeWriter_Init(&w)
-        u = 0
         l = 0
         for i in range(cands.l):
-            c = &cands.a[i][cands.is_[i]]
-            u = Py_MAX(u, c.u)
-            l += 1
-            if c.sv:
-                u = Py_MAX(u, to_ivs(c.s))
-                l += 1
+            l += 2 if cands.a[i][cands.is_[i]].sv else 1
 
-        if _PyUnicodeWriter_Prepare(&w, l, u):
-            _PyUnicodeWriter_Dealloc(&w)
-            raise MemoryError()
+        w = PyUnicodeWriter_Create(l)
+        try:
+            for i in range(cands.l):
+                c = &cands.a[i][cands.is_[i]]
+                PyUnicodeWriter_WriteChar(w, c.u)
+                if c.sv:
+                    PyUnicodeWriter_WriteChar(w, to_ivs(c.s))
+        except:
+            PyUnicodeWriter_Discard(w)
+            raise
 
-        for i in range(cands.l):
-            c = &cands.a[i][cands.is_[i]]
-            _PyUnicodeWriter_WriteChar(&w, c.u)
-            if c.sv:
-                _PyUnicodeWriter_WriteChar(&w, to_ivs(c.s))
-
-        li.append(_PyUnicodeWriter_Finish(&w))
+        li.append(PyUnicodeWriter_Finish(w))
 
         for i in range(cands.l):
             cands.is_[i] += 1

@@ -68,10 +68,14 @@ External data sources are downloaded and processed into a single generated C hea
 `_jntajis.pyx` is a Cython file compiled into a C extension module. It:
 
 - Includes `_jntajis.h` via `cdef extern` to access the generated lookup tables
-- Uses CPython internal APIs (`_PyUnicodeWriter`, `_PyBytesWriter`, `PyUnicode_READ`, etc.) directly for high-performance string construction
+- Uses CPython low-level APIs (`PyUnicodeWriter`, `PyBytesWriter` via `pythoncapi-compat`, `PyUnicode_READ`, etc.) directly for high-performance string construction
 - Compiles with safety checks disabled (`boundscheck=False`, `wraparound=False`, `cdivision=True`)
 
 The build process is: `_jntajis.pyx` + `_jntajis.h` --> Cython --> `_jntajis.c` --> C compiler --> `_jntajis.so`.
+
+### Free-threaded CPython (3.14t)
+
+The extension declares `freethreading_compatible=True` (requires Cython >= 3.1), so importing it does not re-enable the GIL. The lookup tables in `_jntajis.h` are read-only, and the module-level functions keep all mutable state in stack-local contexts over immutable `str`/`bytes` inputs, so they need no locking. `IncrementalEncoder` is the only object with shared mutable state (the lookahead buffer `la`/`lal`), so every method takes a per-instance `cython.critical_section`. `tests/test_free_threading.py` checks that the GIL stays disabled after import and stress-tests concurrent use.
 
 ### 3. Runtime API
 
@@ -80,7 +84,7 @@ The public API is exposed via `__init__.py` which re-exports from the Cython ext
 | Symbol | Type | Description |
 |--------|------|-------------|
 | `jnta_encode()` | function | Unicode -> JIS byte sequence |
-| `jnta_decode()` | function | JIS byte sequence -> Unicode |
+| `jnta_decode()` | function | JIS byte sequence -> Unicode (validated per `ConversionMode`) |
 | `jnta_shrink_translit()` | function | JNTA shrink transliteration (Unicode -> Unicode) |
 | `mj_shrink_candidates()` | function | MJ-based shrink transliteration candidates |
 | `IncrementalEncoder` | class | Stateful encoder (codec-compatible) |
@@ -146,7 +150,7 @@ The XML parsing framework in `xmlutils.py` provides:
 ## CI/CD
 
 - **Trigger** (`main.yml`): On PR open, push to main, or version tag push (`v*`)
-- **Lint & Test** (`tests.yml`): black + flake8 + mypy on Python 3.11
+- **Lint & Test** (`tests.yml`): ruff + mypy, then tests on 3.10-3.14 and free-threaded 3.14t (the 3.14t job runs pytest directly instead of `hatch test`)
 - **Wheels** (`wheels.yml`): cibuildwheel across Ubuntu, Windows, macOS (11/12/13), excluding PyPy. Only runs on tag push.
 
 ## Documentation

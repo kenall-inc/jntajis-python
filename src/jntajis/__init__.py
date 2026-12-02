@@ -64,8 +64,9 @@ class ConversionMode(enum.IntEnum):
     SISO = 0
     """
     Instructs the encoder to encode the given string into JIS X 0213 with the
-    ISO 2022 escape sequences SI (``\x0e``) and SO (``\x0f``) for the extended
-    plane selection.
+    shift bytes ``\x0f`` (SI) and ``\x0e`` (SO) selecting the extended plane
+    (men 2) and the primary plane (men 1) respectively. Note that this is the
+    reverse of the ISO 2022 convention, where SO shifts out to the alternate set.
     """
     MEN1 = 1
     """
