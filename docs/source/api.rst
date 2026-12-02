@@ -10,7 +10,7 @@ JNTA converter functions and classes
 
     .. py:attribute:: SISO
 
-        Instructs it to encode the given string into JIS X 0213 with the ISO 2022 escape sequences SI (``\x0e``) and SO (``\x0f``) for the extended plane selection.
+        Instructs it to encode the given string into JIS X 0213 with the shift bytes ``\x0f`` (SI) and ``\x0e`` (SO) selecting the extended plane (men 2) and the primary plane (men 1) respectively. Note that this is the reverse of the ISO 2022 convention, where SO shifts out to the alternate set.
 
     .. py:attribute:: MEN1
 
@@ -33,12 +33,23 @@ JNTA converter functions and classes
     :param int conv_mode: The conversion mode. For the possible values, refer to :py:class:`ConversionMode`.
     :return: The encoded JIS character sequence.
 
-.. py:function:: jnta_decode(encoding, in_)
+.. py:function:: jnta_decode(encoding, in_, conv_mode=ConversionMode.SISO, replacement=None)
 
     Decode a given JIS character sequence into a Unicode string.
 
+    ``conv_mode`` gives the conversion mode that ``in_`` is expected to have been encoded with, and the input is validated accordingly:
+
+    * :py:attr:`ConversionMode.SISO`: the plane selection bytes are honored; ``\x0f`` selects the extended plane (men 2) and ``\x0e`` the primary plane (men 1). Decoding starts in the primary plane.
+    * :py:attr:`ConversionMode.MEN1`: only the primary plane is accepted, and the plane selection bytes are rejected.
+    * :py:attr:`ConversionMode.JISX0208`: in addition, characters that are not part of JIS X 0208 are rejected.
+    * :py:attr:`ConversionMode.JISX0208_TRANSLIT`: as with ``MEN1``, but JIS X 0213 characters are decoded into their transliterated forms.
+
+    Reserved codes, which have no corresponding Unicode character, are decoded into ``replacement`` if it is given. Any other malformed or rejected input always raises ``UnicodeDecodeError``.
+
     :param str encoding: The encoding name that is to appear in ``UnicodeDecodeError``.
     :param bytes in_: The encoded JIS characters.
+    :param ConversionMode conv_mode: The conversion mode.
+    :param Optional[str] replacement: The string to substitute for reserved codes, or ``None`` to raise ``UnicodeDecodeError`` for them.
     :return: The decoded Unicode string.
 
 .. py:class:: IncrementalEncoder(encoding, conv_mode)

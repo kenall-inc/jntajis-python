@@ -78,7 +78,7 @@ All safety checks are disabled for performance. `embedsignature=True` embeds Pyt
 
 - **`JNTAJISIncrementalEncoderContext`**: Per-call context wrapping the encoder + `_PyBytesWriter` for output construction
 
-- **`JNTAJISShrinkingTransliteratorContext`**: Per-call context for `jnta_shrink_translit`, using `_PyUnicodeWriter` for output
+- **`JNTAJISShrinkingTransliteratorContext`**: Per-call context for `jnta_shrink_translit`, using `PyUnicodeWriter` for output
 
 - **`MJShrinkCandidates`**: Manages cartesian product enumeration for `mj_shrink_candidates`
 
@@ -104,15 +104,22 @@ All safety checks are disabled for performance. `embedsignature=True` embeds Pyt
 
 ### Decoding Flow (`jnta_decode`)
 
-1. Initialize `_PyUnicodeWriter`
+`jnta_decode(encoding, in_, conv_mode=SISO, replacement=None)` validates the input against the conversion mode it was encoded with. The behavior is aligned with the Rust port (`jntajis-rs`), except that reserved codes may be replaced as in the Go port (`jntajis-go`).
+
+1. Create a `PyUnicodeWriter`
 2. Parse byte pairs as JIS row+column codes
-3. Handle SI (0x0E) / SO (0x0F) shift bytes in SISO mode
+3. Handle SO (0x0E, primary plane) / SI (0x0F, extended plane) shift bytes in SISO mode only; other modes reject them
 4. Look up `tx_mappings[jis]` to get Unicode codepoint(s)
-5. Write 1 or 2 Unicode codepoints per JIS code
+5. Reserved code: write `replacement` if given, otherwise raise `UnicodeDecodeError`
+6. JISX0208 mode: reject characters whose class is not level 1/2 kanji or JIS X 0208 non-kanji
+7. JISX0208_TRANSLIT mode: write `tx_us[]` for JIS X 0213 characters (level 3/4, JIS X 0213 non-kanji) that have a transliteration
+8. Otherwise write 1 or 2 Unicode codepoints per JIS code
+
+`UnicodeDecodeError` ranges: the pair (2 bytes) for reserved / rejected codes, the first byte alone when the second byte of a pair is out of range, and the offending byte for invalid single bytes and an incomplete trailing byte.
 
 ### JNTA Shrink Transliteration (`jnta_shrink_translit`)
 
-1. Initialize `_PyUnicodeWriter`
+1. Create a `PyUnicodeWriter`
 2. For each Unicode codepoint: use `sm_uni_to_jis_mapping()` to find JIS code
 3. If the JIS code maps to a level 3/4 or non-kanji-extended character with a transliteration entry: output the transliterated form (`tx_us[]`)
 4. Otherwise: output the original Unicode codepoint(s) from `us[]`
@@ -131,7 +138,7 @@ This is the most complex function. It:
    e. Also include the original Unicode variants from the MJ mapping itself
    f. If no candidates: keep the original character
 3. Enumerate the cartesian product of per-character candidates (up to `limit`) using carry-based iteration
-4. Build result strings using `_PyUnicodeWriter`
+4. Build result strings using `PyUnicodeWriter`
 
 ### Binary Search Pattern
 
@@ -146,7 +153,7 @@ The extension directly uses CPython internal APIs for zero-copy string access:
 - `PyUnicode_KIND()`: Get the internal storage width (1/2/4 byte)
 - `PyUnicode_DATA()`: Get raw buffer pointer
 - `PyUnicode_READ()`: Read a codepoint at an index
-- `_PyUnicodeWriter` / `_PyBytesWriter`: Internal buffer builders that handle memory allocation and string compaction
+- `PyUnicodeWriter` / `PyBytesWriter`: Buffer builders that handle memory allocation and string compaction. These are public APIs from CPython 3.14 / 3.15 respectively, backported to older versions by the vendored `pythoncapi-compat` (plus `pythoncapi_compat_shim.h` for `PyBytesWriter_Prepare`). The writer is heap-allocated and freed by `*_Finish()` / `*_Discard()`, so it must not be touched afterwards. The private `_PyUnicodeWriter` API, deprecated in 3.14, is no longer used.
 
 This makes the code CPython-specific and incompatible with other Python implementations.
 
