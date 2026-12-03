@@ -70,6 +70,7 @@ cdef extern from "Python.h":
     Py_ssize_t PyUnicode_GET_LENGTH(object)
     Py_UCS4 PyUnicode_READ(int, void*, Py_ssize_t)
 
+
 cdef extern from "pythoncapi_compat.h":
     # PyUnicodeWriter_Finish() and PyUnicodeWriter_Discard() free the writer;
     # it must not be touched afterwards.
@@ -88,9 +89,7 @@ cdef extern from "pythoncapi_compat.h":
     void* PyBytesWriter_GetData(PyBytesWriter*) nogil
     object PyBytesWriter_FinishWithPointer(PyBytesWriter*, void*) nogil
     void* PyBytesWriter_WriteBytes(PyBytesWriter*, void*, void*, Py_ssize_t) nogil
-
-cdef extern from "./pythoncapi_compat_shim.h":
-    void* PyBytesWriter_Prepare(PyBytesWriter*, void*, Py_ssize_t) nogil
+    void* PyBytesWriter_GrowAndUpdatePointer(PyBytesWriter *writer, Py_ssize_t size, void *buf) nogil
 
 
 ctypedef bint (*jis_put_func)(JNTAJISIncrementalEncoderContext*, uint16_t)
@@ -157,7 +156,7 @@ cdef bint jis_put_men_1(JNTAJISIncrementalEncoderContext* ctx, uint16_t c) nogil
     if men != 0:
         return False
 
-    p = <char *>PyBytesWriter_Prepare(ctx.writer, ctx.p, 2)
+    p = <char *>PyBytesWriter_GrowAndUpdatePointer(ctx.writer, 2, ctx.p)
     if not p:
         ctx.err = JNTAJISError_MemoryError
         return False
@@ -178,7 +177,7 @@ cdef bint jis_put_jisx0208(JNTAJISIncrementalEncoderContext* ctx, uint16_t c) no
         class_ == JISCharacterClass_KANJI_LEVEL_2 or
         class_ == JISCharacterClass_JISX0208_NON_KANJI
     ):
-        p = <char *>PyBytesWriter_Prepare(ctx.writer, ctx.p, 2)
+        p = <char *>PyBytesWriter_GrowAndUpdatePointer(ctx.writer, 2, ctx.p)
         if not p:
             ctx.err = JNTAJISError_MemoryError
             return False
@@ -202,7 +201,7 @@ cdef bint jis_put_jisx0208_translit(JNTAJISIncrementalEncoderContext* ctx, uint1
         class_ == JISCharacterClass_KANJI_LEVEL_2 or
         class_ == JISCharacterClass_JISX0208_NON_KANJI
     ):
-        p = <char *>PyBytesWriter_Prepare(ctx.writer, ctx.p, 2)
+        p = <char *>PyBytesWriter_GrowAndUpdatePointer(ctx.writer, 2, ctx.p)
         if not p:
             ctx.err = JNTAJISError_MemoryError
             return False
@@ -213,7 +212,7 @@ cdef bint jis_put_jisx0208_translit(JNTAJISIncrementalEncoderContext* ctx, uint1
         return True
     else:
         if m.tx_len > 0:
-            p = <char *>PyBytesWriter_Prepare(ctx.writer, ctx.p, 2 * m.tx_len)
+            p = <char *>PyBytesWriter_GrowAndUpdatePointer(ctx.writer, 2 * m.tx_len, ctx.p)
             if not p:
                 ctx.err = JNTAJISError_MemoryError
                 return False
@@ -268,7 +267,7 @@ cdef bint JNTAJISIncrementalEncoderContext_put_shift(
 ) nogil:
     if next_shift_state != ctx.e.shift_state:
         ctx.e.shift_state = next_shift_state
-        ctx.p = <char *>PyBytesWriter_Prepare(ctx.writer, ctx.p, 1)
+        ctx.p = <char *>PyBytesWriter_GrowAndUpdatePointer(ctx.writer, 1, ctx.p)
         if not ctx.p:
             ctx.err = JNTAJISError_MemoryError
             return False
@@ -290,7 +289,7 @@ cdef bint jis_put_siso(
 ) nogil:
     if not JNTAJISIncrementalEncoderContext_put_shift(ctx, jis // (94 * 94)):
         return False
-    ctx.p = <char *>PyBytesWriter_Prepare(ctx.writer, ctx.p, 2)
+    ctx.p = <char *>PyBytesWriter_GrowAndUpdatePointer(ctx.writer, 2, ctx.p)
     if not ctx.p:
         ctx.err = JNTAJISError_MemoryError
         return False

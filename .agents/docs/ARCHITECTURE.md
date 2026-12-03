@@ -73,7 +73,7 @@ External data sources are downloaded and processed into a single generated C hea
 
 The build process is: `_jntajis.pyx` + `_jntajis.h` --> Cython --> `_jntajis.c` --> C compiler --> `_jntajis.so`.
 
-### Free-threaded CPython (3.14t)
+### Free-threaded CPython (3.14t / 3.15t)
 
 The extension declares `freethreading_compatible=True` (requires Cython >= 3.1), so importing it does not re-enable the GIL. The lookup tables in `_jntajis.h` are read-only, and the module-level functions keep all mutable state in stack-local contexts over immutable `str`/`bytes` inputs, so they need no locking. `IncrementalEncoder` is the only object with shared mutable state (the lookahead buffer `la`/`lal`), so every method takes a per-instance `cython.critical_section`. `tests/test_free_threading.py` checks that the GIL stays disabled after import and stress-tests concurrent use.
 
@@ -149,9 +149,9 @@ The XML parsing framework in `xmlutils.py` provides:
 
 ## CI/CD
 
-- **Trigger** (`main.yml`): On PR open, push to main, or version tag push (`v*`)
-- **Lint & Test** (`tests.yml`): ruff + mypy, then tests on 3.10-3.14 and free-threaded 3.14t (the 3.14t job runs pytest directly instead of `hatch test`)
-- **Wheels** (`wheels.yml`): cibuildwheel across Ubuntu, Windows, macOS (11/12/13), excluding PyPy. Only runs on tag push.
+- **Pull requests** (`main.yml`): On PR open, reopen, or synchronize, runs the reusable `tests.yml`
+- **Lint & Test** (`tests.yml`): ruff + mypy on 3.14, then tests on 3.10-3.15 and free-threaded 3.14t / 3.15t (the `t` jobs run pytest directly instead of `hatch test`, without `PYTHON_GIL=0`, so an import that re-enables the GIL fails)
+- **Release** (`release.yml`): On version tag push (`v*`), runs `tests.yml`, builds the sdist, builds wheels with cibuildwheel (`cp310`-`cp315` plus `cp314t` / `cp315t`) on Ubuntu 24.04 (x86_64/arm64), Windows 2025, Windows 11 arm64, and macOS 26 (universal2), then publishes to PyPI via trusted publishing
 
 ## Documentation
 

@@ -153,7 +153,7 @@ The extension directly uses CPython internal APIs for zero-copy string access:
 - `PyUnicode_KIND()`: Get the internal storage width (1/2/4 byte)
 - `PyUnicode_DATA()`: Get raw buffer pointer
 - `PyUnicode_READ()`: Read a codepoint at an index
-- `PyUnicodeWriter` / `PyBytesWriter`: Buffer builders that handle memory allocation and string compaction. These are public APIs from CPython 3.14 / 3.15 respectively, backported to older versions by the vendored `pythoncapi-compat` (plus `pythoncapi_compat_shim.h` for `PyBytesWriter_Prepare`). The writer is heap-allocated and freed by `*_Finish()` / `*_Discard()`, so it must not be touched afterwards. The private `_PyUnicodeWriter` API, deprecated in 3.14, is no longer used.
+- `PyUnicodeWriter` / `PyBytesWriter`: Buffer builders that handle memory allocation and string compaction. These are public APIs from CPython 3.14 / 3.15 respectively, backported to older versions by the vendored `pythoncapi-compat`. The encoder grows the output buffer with `PyBytesWriter_GrowAndUpdatePointer()`, which re-bases the write pointer after a possible reallocation. The writer is heap-allocated and freed by `*_Finish()` / `*_Discard()`, so it must not be touched afterwards. The private `_PyUnicodeWriter` API, deprecated in 3.14, is no longer used.
 
 This makes the code CPython-specific and incompatible with other Python implementations.
 

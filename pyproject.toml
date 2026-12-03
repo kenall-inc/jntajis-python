@@ -1,9 +1,9 @@
 [build-system]
 requires = [
-    "hatchling",
-    "hatch-cython>=0.5.0",
-    "hatch-vcs",
-    "Cython>=3.1.0",
+    "hatchling>=1.30",
+    "hatch-cython>=0.6.0",
+    "hatch-vcs>=0.5.0",
+    "Cython>=3.3.0",
 ]
 build-backend = "hatchling.build"
 
@@ -12,9 +12,9 @@ name = "jntajis-python"
 description = "A fast character conversion and transliteration library based on the scheme defined for Japan National Tax Agency's corporate number system."
 readme = "README.md"
 license = "BSD-3-Clause"
-requires-python = ">= 3.10"
+requires-python = ">=3.10"
 authors = [
-    { name = "Open Collector, inc.", email = "info@opencollector.co.jp" },
+    { name = "Kenall, inc.", email = "devrel@kenall.jp" },
 ]
 keywords = ["Unicode", "JIS", "encoding", "conversion", "transliteration", "Japanese"]
 classifiers = [
@@ -24,6 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading :: 2 - Beta",
     "Topic :: Text Processing :: Filters",
 ]
@@ -31,17 +32,17 @@ dynamic = ["version"]
 
 [project.optional-dependencies]
 dev = [
-    "click>=8.3",
-    "ruff>=0.4",
+    "click>=8.5",
+    "ruff>=0.17",
     "jinja2>=3",
-    "mypy>=1.19",
-    "pytest>=6.2",
+    "mypy>=2.4",
+    "pytest>=9.2",
     "sphinx>=4",
     "sphinx-rtd-theme>=0.5",
 ]
 
 [project.urls]
-Homepage = "https://github.com/opencollector/jntajis-python"
+Homepage = "https://github.com/kenall-inc/jntajis-python"
 
 [tool.hatch.version]
 source = "vcs"
@@ -53,7 +54,7 @@ tag_regex = "^(?P<version>[vV]?\\d+(?:\\.\\d+){0,2}[^\\+]*)(?:\\+.*)?$"
 packages = ["src/jntajis"]
 
 [tool.hatch.build.targets.wheel.hooks.cython]
-dependencies = ["hatch-cython>=0.5.0"]
+dependencies = ["hatch-cython>=0.6.0"]
 
 [tool.hatch.build.targets.wheel.hooks.cython.options]
 src = "jntajis"
@@ -89,20 +90,20 @@ fix = ["ruff format {args:src}", "ruff check --fix {args:src}"]
 check = ["ruff format --check {args:src}", "ruff check {args:src}", "mypy -p jntajis"]
 
 [tool.hatch.envs.wheels]
-dependencies = ["cibuildwheel>=3.1"]
+dependencies = ["cibuildwheel>=4.3"]
 detached = true
 
 [tool.hatch.envs.wheels.scripts]
 build = ["cibuildwheel --output-dir {args:dist}"]
 
 [[tool.hatch.envs.hatch-test.matrix]]
-python = ["3.14", "3.13", "3.12", "3.11", "3.10"]
+python = ["3.15", "3.15t", "3.14", "3.14t", "3.13", "3.12", "3.11", "3.10"]
 
 [tool.mypy]
 files = "src/"
 
 [tool.cibuildwheel]
-build = ["cp310-*", "cp311-*",  "cp312-*", "cp313-*", "cp314-*", "cp314t-*"]
+build = ["cp310-*", "cp311-*",  "cp312-*", "cp313-*", "cp314-*", "cp314t-*", "cp315-*", "cp315t-*"]
 # skip = "pp*"
 
 [tool.cibuildwheel.linux]
